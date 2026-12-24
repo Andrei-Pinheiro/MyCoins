@@ -5,6 +5,7 @@ from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, For
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.protection import PrivateText, PrivateFile
 
 
 def new_id() -> str:
@@ -17,7 +18,8 @@ def now() -> datetime:
 class User(Base):
     __tablename__ = "app_users"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    email: Mapped[str] = mapped_column(String(254), unique=True)
+    email: Mapped[str] = mapped_column(PrivateText("email"))
+    email_index: Mapped[str] = mapped_column(String(64), unique=True)
     password_hash: Mapped[str] = mapped_column(String(256))
     timezone: Mapped[str] = mapped_column(String(60), default="America/Sao_Paulo")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
@@ -27,6 +29,7 @@ class AuthSession(Base):
     __tablename__ = "auth_sessions"
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("app_users.id"), index=True)
+    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
@@ -49,9 +52,9 @@ class Card(Owned, Base):
     __tablename__ = "cards"
     __table_args__ = (CheckConstraint("closing_day BETWEEN 1 AND 31"), CheckConstraint("due_day BETWEEN 1 AND 31"))
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    name: Mapped[str] = mapped_column(String(60))
-    issuer: Mapped[str] = mapped_column(String(30), default="")
-    last_four: Mapped[str] = mapped_column(String(4), default="")
+    name: Mapped[str] = mapped_column(PrivateText("cards.name"))
+    issuer: Mapped[str] = mapped_column(PrivateText("cards.issuer"), default="")
+    last_four: Mapped[str] = mapped_column(PrivateText("cards.last_four"), default="")
     color: Mapped[str] = mapped_column(String(7), default="#166b50")
     closing_day: Mapped[int] = mapped_column(Integer)
     due_day: Mapped[int] = mapped_column(Integer)
@@ -63,7 +66,7 @@ class Expense(Owned, Base):
     __tablename__ = "expenses"
     __table_args__ = (CheckConstraint("total_cents > 0"), CheckConstraint("installment_count BETWEEN 1 AND 360"), CheckConstraint("quantity BETWEEN 1 AND 1000"), CheckConstraint("unit_amount_cents > 0 AND total_cents = unit_amount_cents * quantity"), UniqueConstraint("user_id", "request_key", name="uq_expense_owner_key"))
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    description: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str] = mapped_column(PrivateText("expenses.description"))
     category_id: Mapped[str] = mapped_column(ForeignKey("categories.id"))
     card_id: Mapped[str | None] = mapped_column(ForeignKey("cards.id"), nullable=True)
     purchase_date: Mapped[date] = mapped_column(Date)
@@ -117,7 +120,7 @@ class InvoicePayment(Owned, Base):
     amount_cents: Mapped[int] = mapped_column(BigInteger)
     request_key: Mapped[str | None] = mapped_column(String(100), nullable=True)
     request_hash: Mapped[str] = mapped_column(String(64))
-    receipt: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True, deferred=True)
+    receipt: Mapped[bytes | None] = mapped_column(PrivateFile("receipt"), nullable=True, deferred=True)
     receipt_type: Mapped[str | None] = mapped_column(String(30), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
@@ -126,7 +129,7 @@ class Income(Owned, Base):
     __tablename__ = "incomes"
     __table_args__ = (CheckConstraint("amount_cents > 0"), CheckConstraint("type IN ('salary', 'other')"))
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    description: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str] = mapped_column(PrivateText("incomes.description"))
     amount_cents: Mapped[int] = mapped_column(BigInteger)
     income_date: Mapped[date] = mapped_column(Date)
     type: Mapped[str] = mapped_column(String(10))
@@ -139,14 +142,14 @@ class SalaryHistory(Owned, Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     month: Mapped[date] = mapped_column(Date)
     amount_cents: Mapped[int] = mapped_column(BigInteger)
-    document: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True, deferred=True)
+    document: Mapped[bytes | None] = mapped_column(PrivateFile("document"), nullable=True, deferred=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class Contact(Owned, Base):
     __tablename__ = "contacts"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    name: Mapped[str] = mapped_column(String(60))
+    name: Mapped[str] = mapped_column(PrivateText("contacts.name"))
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
@@ -154,7 +157,7 @@ class SharedExpense(Owned, Base):
     __tablename__ = "shared_expenses"
     __table_args__ = (CheckConstraint("total_cents > 0"),)
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    description: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str] = mapped_column(PrivateText("shared_expenses.description"))
     expense_date: Mapped[date] = mapped_column(Date)
     total_cents: Mapped[int] = mapped_column(BigInteger)
     payer_id: Mapped[str | None] = mapped_column(ForeignKey("contacts.id"), nullable=True)
@@ -193,3 +196,11 @@ class AuditEvent(Owned, Base):
     entity_type: Mapped[str] = mapped_column(String(40))
     entity_id: Mapped[str] = mapped_column(String(36))
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class LoginLimit(Base):
+    __tablename__ = "login_limits"
+    bucket: Mapped[str] = mapped_column(String(64), primary_key=True)
+    failures: Mapped[int] = mapped_column(Integer)
+    last_failure: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    blocked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

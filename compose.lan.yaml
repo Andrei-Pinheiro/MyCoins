@@ -1,0 +1,4 @@
+services:
+  frontend:
+    ports:
+      - "${MYCOINS_LAN_IP:?Run setup with --lan}:${MYCOINS_PORT:-8080}:8080"

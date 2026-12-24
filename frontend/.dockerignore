@@ -4,3 +4,10 @@
 *.pem
 *.key
 *.log
+
+.local
+*.crt
+*.dump
+*.enc
+*.pdf
+node_modules

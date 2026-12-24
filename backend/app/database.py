@@ -1,7 +1,7 @@
 import os
 from collections.abc import Iterator
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 
@@ -10,7 +10,7 @@ class Base(DeclarativeBase):
 
 
 def make_engine(url: str):
-    return create_engine(url, pool_pre_ping=True)
+    return create_engine(url, pool_pre_ping=True, hide_parameters=True)
 
 
 def get_database_url() -> str:
@@ -29,3 +29,19 @@ def get_session() -> Iterator[Session]:
         _session_factory = sessionmaker(bind=make_engine(get_database_url()), expire_on_commit=False)
     with _session_factory() as session:
         yield session
+
+
+def scope(db, **values):
+    if db.get_bind().dialect.name != "postgresql":
+        return
+    db.info.setdefault("scope", {}).update(values)
+    if db.in_transaction():
+        apply_scope(db, None, db.connection())
+
+
+@event.listens_for(Session, "after_begin")
+def apply_scope(session, transaction, connection):
+    # SET LOCAL expires on commit/rollback. Restore only this request's context.
+    for name, value in session.info.get("scope", {}).items():
+        connection.execute(text("SELECT set_config(:key, :value, true)"),
+                           {"key": "mycoins." + name, "value": value})

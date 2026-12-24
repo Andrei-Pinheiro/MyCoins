@@ -1,8 +1,8 @@
-x-logging: &default-logging
-  driver: json-file
-  options:
-    max-size: "10m"
-    max-file: "3"
+x-api: &api
+  pull_policy: never
+  image: ${COMPOSE_PROJECT_NAME}-api
+  volumes:
+    - ./.local/ca.crt:/tls/ca.crt:ro
 
 services:
   db:
@@ -10,44 +10,67 @@ services:
     environment:
       POSTGRES_DB: mycoins
       POSTGRES_USER: mycoins
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Configure .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run setup}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./.local/db.key:/tls/db.key:ro
+      - ./.local/db.crt:/tls/db.crt:ro
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        cp /tls/db.key /tmp/server.key
+        chown postgres:postgres /tmp/server.key
+        chmod 600 /tmp/server.key
+        exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tls/db.crt -c ssl_key_file=/tmp/server.key
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U mycoins -d mycoins"]
       interval: 3s
       timeout: 3s
       retries: 20
     restart: unless-stopped
-    logging: *default-logging
-  backend:
+  migrate:
+    <<: *api
     build: ./backend
+    command: ["python", "-m", "app.bootstrap"]
     environment:
-      DATABASE_URL: postgresql+psycopg://mycoins:${POSTGRES_PASSWORD:?Configure .env}@db:5432/mycoins
-      MYCOINS_SETUP_TOKEN: ${MYCOINS_SETUP_TOKEN:?Configure .env}
-      COOKIE_SECURE: ${COOKIE_SECURE:-false}
-      MYCOINS_ALLOWED_ORIGINS: ${MYCOINS_ALLOWED_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000}
-    ports:
-      - "127.0.0.1:8000:8000"
+      DATABASE_URL: postgresql+psycopg://mycoins:${POSTGRES_PASSWORD:?Run setup}@db/mycoins?sslmode=verify-full&sslrootcert=/tls/ca.crt
+      MYCOINS_APP_PASSWORD: ${MYCOINS_APP_PASSWORD:?Run setup}
+      MYCOINS_DATA_KEY: ${MYCOINS_DATA_KEY:?Run setup}
     depends_on:
       db:
         condition: service_healthy
+  backend:
+    <<: *api
+    environment:
+      DATABASE_URL: postgresql+psycopg://mycoins_runtime:${MYCOINS_APP_PASSWORD:?Run setup}@db/mycoins?sslmode=verify-full&sslrootcert=/tls/ca.crt
+      MYCOINS_SETUP_TOKEN: ${MYCOINS_SETUP_TOKEN:?Run setup}
+      MYCOINS_DATA_KEY: ${MYCOINS_DATA_KEY:?Run setup}
+      TRUST_PROXY: "1"
+      MYCOINS_ALLOWED_ORIGINS: https://localhost:${MYCOINS_PORT:-8080},https://127.0.0.1:${MYCOINS_PORT:-8080}${MYCOINS_LAN_IP:+,https://${MYCOINS_LAN_IP}:${MYCOINS_PORT:-8080}}
+    volumes:
+      - ./.local/ca.crt:/tls/ca.crt:ro
+      - ./.local/backend.key:/tls/backend.key:ro
+      - ./.local/backend.crt:/tls/backend.crt:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready', timeout=3)"]
-      interval: 10s
-      timeout: 5s
+      test: ["CMD", "python", "-c", "import ssl, urllib.request; urllib.request.urlopen('https://localhost:8000/ready',context=ssl.create_default_context(cafile='/tls/ca.crt'),timeout=4)"]
+      interval: 5s
+      timeout: 6s
       retries: 12
-      start_period: 20s
     restart: unless-stopped
-    logging: *default-logging
   frontend:
     build: ./frontend
+    volumes:
+      - ./.local/ca.crt:/tls/ca.crt:ro
+      - ./.local/frontend.key:/tls/frontend.key:ro
+      - ./.local/frontend.crt:/tls/frontend.crt:ro
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${MYCOINS_PORT:-8080}:8080"
     depends_on:
       backend:
         condition: service_healthy
     restart: unless-stopped
-    logging: *default-logging
 volumes:
   postgres_data:

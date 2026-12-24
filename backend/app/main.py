@@ -5,6 +5,7 @@ import time
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
 from sqlalchemy import text
 
 from app import __version__
@@ -15,11 +16,17 @@ from app.invoice_routes import router as invoice_router
 from app.salary_routes import router as salary_router
 from app.shared_routes import router as shared_router
 
-app = FastAPI(title="MyCoins API", version=__version__)
+app = FastAPI(title="MyCoins API", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
 log = logging.getLogger("uvicorn.error")
 origins = set(os.getenv("MYCOINS_ALLOWED_ORIGINS",
-    "http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000"
+    "https://localhost:8080,https://127.0.0.1:8080"
 ).split(","))
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_input(request: Request, exc: RequestValidationError):
+    # Never echo submitted credentials or personal information.
+    return JSONResponse({"detail": "Confira os dados informados."}, status_code=422)
 
 
 @app.middleware("http")
@@ -55,7 +62,13 @@ def health():
 
 @app.get("/ready")
 def ready(db: Db):
-    db.execute(text("SELECT 1"))
+    from app.protection import fingerprint
+    if db.get_bind().dialect.name == "postgresql":
+        valid = db.scalar(text("""SELECT check_value = :v AND NOT rolsuper AND NOT rolbypassrls
+            FROM key_check CROSS JOIN pg_roles WHERE rolname=current_user"""),
+            {"v": fingerprint("database-v1")})
+        if not valid:
+            return JSONResponse({"status": "unavailable"}, status_code=503)
     return {"status": "ready"}
 
 

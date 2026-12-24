@@ -5,3 +5,4 @@ alembic==1.16.1
 psycopg[binary]==3.2.9
 python-multipart==0.0.20
 tzdata>=2025.2,<2027
+cryptography==49.0.0

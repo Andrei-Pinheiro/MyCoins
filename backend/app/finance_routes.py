@@ -75,7 +75,8 @@ def restore_category(id: str, db: Db, user: CurrentUser):
 
 @router.get("/cards", response_model=list[CardOut])
 def cards(db: Db, user: CurrentUser):
-    return db.scalars(select(Card).where(Card.user_id == user.id).order_by(Card.name)).all()
+    items = db.scalars(select(Card).where(Card.user_id == user.id))
+    return sorted(items, key=lambda item: item.name.casefold())
 
 
 @router.post("/cards", response_model=CardOut, status_code=201)
@@ -189,7 +190,7 @@ def ensure_fixed_series(db, user_id, through):
     roots = db.scalars(select(Expense).where(Expense.user_id == user_id,
         Expense.recurrence_root_id.is_(None), Expense.is_fixed.is_(True),
         Expense.recurrence_end.is_(None), Expense.cancelled_at.is_(None)).with_for_update()).all()
-    changed = False
+    changed = 0
     for root in roots:
         dates = db.scalars(select(Expense.purchase_date).where(Expense.user_id == user_id,
             Expense.cancelled_at.is_(None),
@@ -202,7 +203,9 @@ def ensure_fixed_series(db, user_id, through):
             if purchase.replace(day=1) > through.replace(day=1):
                 break
             create_fixed_occurrence(db, root, root.id, purchase, card)
-            changed = True
+            changed += 1
+            if changed > 2400:
+                raise HTTPException(422, "Reduza o intervalo de projeção")
             offset += 1
     if changed:
         db.commit()
@@ -243,8 +246,8 @@ def update_fixed_series(db, item, enabled, card):
     item.is_fixed = enabled
 
 
-@router.get("/expenses", response_model=list[ExpenseOut])
-def expenses(db: Db, user: CurrentUser, through: str | None = None):
+@router.post("/expenses/projection", status_code=204)
+def project_expenses(db: Db, user: CurrentUser, through: str | None = None):
     from datetime import datetime
     from zoneinfo import ZoneInfo
     from app.salary_routes import parse_month
@@ -252,7 +255,13 @@ def expenses(db: Db, user: CurrentUser, through: str | None = None):
     horizon = add_months(current, 12, 1)
     if through:
         horizon = max(horizon, parse_month(through))
+    if horizon > add_months(current, 120, 1):
+        raise HTTPException(422, "Projeção limitada a dez anos")
     ensure_fixed_series(db, user.id, horizon)
+
+
+@router.get("/expenses", response_model=list[ExpenseOut])
+def expenses(db: Db, user: CurrentUser):
     return db.scalars(expense_query(user.id).order_by(Expense.purchase_date.desc(), Expense.id)).all()
 
 

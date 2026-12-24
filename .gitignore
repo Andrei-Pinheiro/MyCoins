@@ -12,3 +12,15 @@
 **/build/
 **/*.log
 backups/
+.local/
+*.key
+*.pem
+*.pfx
+*.dump
+*.enc
+*.p12
+*.crt
+*.sqlite*
+*.sql
+*.pdf
+backend/tests/

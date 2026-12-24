@@ -771,7 +771,10 @@ function toast(message) {
   toastTimer = setTimeout(() => $('#toast').classList.remove('visible'), 2600);
 }
 function exportData() {
-  const blob = new Blob([JSON.stringify({ schema_version: 1, exported_at: new Date().toISOString(), data: state }, null, 2)], { type: 'application/json' });
+  if (!confirm('O JSON contém dados financeiros sem criptografia. Salve em um local protegido. Continuar?')) return;
+  const { categories, cards, expenses, incomes, contacts, salary, splits } = state;
+  const data = { categories, cards, expenses, incomes, contacts, salary, splits };
+  const blob = new Blob([JSON.stringify({ schema_version: 1, exported_at: new Date().toISOString(), data }, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -785,7 +788,9 @@ async function changeMonth(value) {
   pendingMonth = value;
   const sequence = ++metricsSequence;
   try {
-    const [metrics, expenses] = await Promise.all([request('metrics?month=' + value), loadExpenses(value)]);
+    const expenses = await loadExpenses(value);
+    if (sequence !== metricsSequence || !state.user) return;
+    const metrics = await request('metrics?month=' + value);
     if (sequence !== metricsSequence || !state.user) return;
     month = value;
     state.metrics = metrics;
@@ -1217,7 +1222,7 @@ function showAuth(mode = 'login') {
     <form id="auth-form" class="modal-form" method="post">
       ${field('E-mail', 'email', 'email', '', 'required autocomplete="username"')}
       ${field('Senha (mínimo de 12 caracteres)', 'password', 'password', '', `required minlength="12" maxlength="128" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}"`)}
-      ${mode === 'register' ? field('Código de configuração da primeira conta', 'token', 'password', '', 'autocomplete="off"') + '<p class="muted">Na primeira conta local, use MYCOINS_SETUP_TOKEN do arquivo .env. Os dados existentes serão associados a ela.</p>' : ''}
+      ${mode === 'register' ? field('Código de configuração', 'token', 'password', '', 'autocomplete="off"') + '<p class="muted">Para criar uma conta, solicite o código ao responsável pela instalação.</p>' : ''}
       <p class="form-error" role="alert" hidden></p><button class="button primary" type="submit">${mode === 'login' ? 'Entrar' : 'Criar conta'}</button>
     </form><button class="quiet" data-action="auth-mode">${mode === 'login' ? 'Criar uma conta' : 'Já tenho conta'}</button></section>`;
 }
@@ -1244,7 +1249,7 @@ async function refresh() {
   const sequence = ++refreshSequence, userId = state.user?.id;
   if (!userId) return false;
   try {
-    const snapshot = await loadState();
+    const snapshot = await loadState(month);
     if (sequence !== refreshSequence || state.user?.id !== userId) return false;
     Object.assign(state, snapshot);
     state.metrics = null;

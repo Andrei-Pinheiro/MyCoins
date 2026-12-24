@@ -23,7 +23,8 @@ export async function request(path, body, key, method = body === undefined ? 'GE
   return response.json();
 }
 export async function loadExpenses(through) {
-  const expenses = await request('expenses' + (through ? '?through=' + encodeURIComponent(through) : ''));
+  await request('expenses/projection' + (through ? '?through=' + encodeURIComponent(through) : ''), {});
+  const expenses = await request('expenses');
   return expenses.map(e => ({
     id: e.id, description: e.description, categoryId: e.category_id, cardId: e.card_id || '',
     date: e.purchase_date, total: e.total_cents, quantity: e.quantity ?? 1,
@@ -31,9 +32,9 @@ export async function loadExpenses(through) {
     installments: e.installments.map(p => ({ id: p.id, number: p.number, amount: p.amount_cents, paid: p.paid_cents, due: p.due_date }))
   }));
 }
-export async function loadState() {
+export async function loadState(through) {
   const [categories, cards, expenses, incomes, contacts, shared, salary] = await Promise.all(
-    [request('categories'), request('cards'), loadExpenses(), ...['incomes', 'contacts', 'shared-expenses', 'salary-history'].map(path => request(path))]
+    [request('categories'), request('cards'), loadExpenses(through), ...['incomes', 'contacts', 'shared-expenses', 'salary-history'].map(path => request(path))]
   );
   const cardList = cards.map(c => ({ id: c.id, name: c.name, issuer: c.issuer, lastFour: c.last_four, closing: c.closing_day, due: c.due_day, color: c.color, limit: c.limit_cents ?? null, archived_at: c.archived_at }));
   const incomeList = incomes.map(i => ({ id: i.id, description: i.description, amount: i.amount_cents, date: i.income_date, type: i.type }));

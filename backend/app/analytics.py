@@ -8,7 +8,6 @@ from sqlalchemy import select
 from app.auth import CurrentUser, Db
 from app.ownership import owned
 from app.calculations import add_months, competence_month
-from app.finance_routes import ensure_fixed_series
 from app.models import Card, Category, Expense, Income, Installment, SalaryHistory, SharedExpense
 from app.salary_routes import parse_month
 
@@ -60,7 +59,6 @@ def metrics(month: str, db: Db, user: CurrentUser):
     selected = parse_month(month)
     first = add_months(selected, -5, 1)
     end = add_months(selected, 1, 1)
-    ensure_fixed_series(db, user.id, selected)
     rows = db.execute(select(Installment, Expense).join(Expense).where(
         Expense.user_id == user.id, Expense.cancelled_at.is_(None),
         Expense.purchase_date >= add_months(first, -359, 1), Expense.purchase_date < end)).all()
